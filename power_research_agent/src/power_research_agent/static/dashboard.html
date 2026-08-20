@@ -1,0 +1,1124 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Power Research Agent</title>
+<!-- Markdown + KaTeX -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.10/dist/katex.min.css">
+<!-- 同步加载，确保 viewFile 调用时已就绪 -->
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.10/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js"></script>
+<script>
+// ── Markdown + KaTeX 渲染 ──────────────────────────────────────
+// 策略：先把所有数学块提取成占位符 → marked 解析 MD → 用 KaTeX 还原渲染
+// 这样 marked 不会转义 LaTeX 反斜杠
+function renderMarkdownWithMath(content) {
+  const blocks = []; // {display, src}
+
+  // 1. 按优先级提取数学块（display 先于 inline 防止误匹配）
+  let s = content
+    // $$...$$（多行 display）
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, m) => { blocks.push({d:true,  src:m}); return '\x00M'+(blocks.length-1)+'\x00'; })
+    // \[...\]（display）
+    .replace(/\\\[([\s\S]+?)\\\]/g,  (_, m) => { blocks.push({d:true,  src:m}); return '\x00M'+(blocks.length-1)+'\x00'; })
+    // $...$（inline，不跨行）
+    .replace(/\$([^\n$`]+?)\$/g,      (_, m) => { blocks.push({d:false, src:m}); return '\x00M'+(blocks.length-1)+'\x00'; })
+    // \(...\)（inline）
+    .replace(/\\\((.+?)\\\)/g,        (_, m) => { blocks.push({d:false, src:m}); return '\x00M'+(blocks.length-1)+'\x00'; });
+
+  // 2. marked 解析（此时数学内容已被占位符保护）
+  let html = (window.marked) ? marked.parse(s) : s.replace(/\n/g,'<br>');
+
+  // 3. 还原并用 KaTeX 渲染
+  html = html.replace(/\x00M(\d+)\x00/g, (_, i) => {
+    const {d, src} = blocks[+i];
+    if (window.katex) {
+      try { return katex.renderToString(src, {displayMode: d, throwOnError: false, trust: true}); }
+      catch(e) { return d ? `<code>$$${src}$$</code>` : `<code>$${src}$</code>`; }
+    }
+    // KaTeX 未加载时降级：用 code 块包裹显示
+    return d ? `<pre><code>${src}</code></pre>` : `<code>${src}</code>`;
+  });
+  return html;
+}
+</script>
+<style>
+:root{--bg:#09090b;--bg2:#18181b;--bg3:#27272a;--border:rgba(255,255,255,.06);--border2:rgba(255,255,255,.1);--ink:#fafafa;--dim:#a1a1aa;--faint:#52525b;--faint2:#3f3f46;--teal:#2dd4bf;--amber:#f59e0b;--blue:#60a5fa;--purple:#a78bfa;--coral:#fb7185;--green:#4ade80;--mono:'JetBrains Mono',monospace;--sans:Inter,system-ui,sans-serif;--sw:230px}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:13px;line-height:1.55;overflow:hidden;height:100vh}
+.app{display:flex;height:100vh}
+
+/* ── Sidebar ── */
+.side{width:var(--sw);background:var(--bg2);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow-y:auto;flex-shrink:0}
+.side-hd{padding:13px 15px 9px;display:flex;align-items:center;gap:9px;border-bottom:1px solid var(--border)}
+.side-logo{width:23px;height:23px;border-radius:5px;background:linear-gradient(135deg,var(--teal),var(--blue));display:grid;place-items:center;font-size:12px;color:#fff}
+.side-title{font-size:12px;font-weight:600}
+.side-nav{padding:7px}
+.ngrp{margin-bottom:9px}
+.ngrp-title{font-size:9px;font-family:var(--mono);color:var(--faint);text-transform:uppercase;letter-spacing:.06em;padding:3px 7px}
+.nitem{display:flex;align-items:center;gap:6px;padding:5px 7px;border-radius:4px;cursor:pointer;font-size:12px;font-weight:500;color:var(--dim);border:1px solid transparent;transition:.12s;text-decoration:none}
+.nitem:hover{background:var(--bg3);color:var(--ink)}.nitem.on{background:rgba(45,212,191,.08);color:var(--teal);border-color:rgba(45,212,191,.18)}
+.nitem .ic{width:17px;text-align:center;font-size:13px}
+.nitem .badge{font-size:8px;font-family:var(--mono);padding:1px 4px;border-radius:6px;margin-left:auto}
+.bp{background:var(--faint2);color:var(--faint)}.ba{background:rgba(45,212,191,.12);color:var(--teal)}.bc{background:rgba(74,222,128,.1);color:var(--green)}.bf{background:rgba(251,113,133,.1);color:var(--coral)}
+.side-footer{padding:9px 11px;border-top:1px solid var(--border);margin-top:auto}
+.pbar{height:2px;background:var(--faint2);border-radius:1px;overflow:hidden}
+.pfill{height:100%;background:var(--teal);border-radius:1px;transition:width .8s}
+.plbl{font-size:9px;font-family:var(--mono);color:var(--faint);margin-top:2px}
+
+/* ── Main ── */
+.main{flex:1;display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.topbar{background:var(--bg2);border-bottom:1px solid var(--border);padding:0 16px;height:42px;display:flex;align-items:center;gap:8px;flex-shrink:0}
+.topbar .dot{width:6px;height:6px;border-radius:50%}
+.dot.live{background:var(--green);animation:pulse 2s infinite}.dot.dead{background:var(--faint)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+.topbar .st{font-size:10px;color:var(--dim)}.topbar .spc{flex:1}
+.topic-chip{font-size:10px;font-family:var(--mono);color:var(--teal);background:rgba(45,212,191,.08);border:1px solid rgba(45,212,191,.18);padding:2px 8px;border-radius:10px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ── Buttons ── */
+.btn{display:inline-flex;align-items:center;gap:3px;padding:4px 9px;border-radius:4px;font-size:11px;font-weight:500;cursor:pointer;border:1px solid var(--border);background:var(--bg3);color:var(--ink);font-family:var(--sans);transition:.12s}
+.btn:hover{border-color:var(--border2)}.btn:disabled{opacity:.3;cursor:not-allowed}
+.btn.pri{background:var(--teal);color:#04221f;border-color:var(--teal);font-weight:600}
+.btn.warn{background:rgba(245,158,11,.12);color:var(--amber);border-color:rgba(245,158,11,.25)}
+.btn.danger{background:rgba(251,113,133,.1);color:var(--coral);border-color:rgba(251,113,133,.2)}
+.btn.sm{padding:2px 6px;font-size:10px}
+
+/* ── Content area — flex column, SSE fills ── */
+.content{padding:10px 16px;flex:1;display:flex;flex-direction:column;overflow:hidden;min-height:0}
+
+/* ── Approval / Redirect banners ── */
+.approval-banner{display:none;background:rgba(245,158,11,.06);border:2px solid rgba(245,158,11,.35);border-radius:6px;padding:10px 14px;flex-shrink:0;animation:abPulse 2.5s ease-in-out infinite;margin-bottom:8px}
+@keyframes abPulse{0%,100%{border-color:rgba(245,158,11,.35)}50%{border-color:rgba(245,158,11,.75)}}
+.approval-banner.show{display:block}
+.approval-banner h4{font-size:11px;font-weight:700;color:var(--amber);margin-bottom:3px}
+.approval-banner p{font-size:10px;color:var(--dim);margin-bottom:7px}
+.approval-banner .ab-btns{display:flex;gap:5px}
+.redirect{display:none;background:rgba(245,158,11,.04);border:1px solid rgba(245,158,11,.15);border-radius:6px;padding:8px 12px;flex-shrink:0;margin-bottom:8px}
+.redirect.show{display:block}
+.redirect h4{font-size:10px;font-weight:600;color:var(--amber);margin-bottom:4px}
+.redirect textarea{width:100%;background:var(--bg);border:1px solid var(--border2);border-radius:4px;color:var(--ink);font-family:var(--mono);font-size:11px;padding:5px 7px;resize:vertical;min-height:40px}
+.redirect .acts{display:flex;gap:4px;margin-top:5px}
+
+/* ── KPI ── */
+.kpi-row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;flex-shrink:0;margin-bottom:8px}
+.kpi{background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:9px 11px}
+.kpi-label{font-size:8px;font-family:var(--mono);color:var(--faint)}.kpi-val{font-size:17px;font-weight:600}.kpi-desc{font-size:9px;color:var(--dim)}
+
+/* ── SSE card — fills all remaining vertical space ── */
+#panel-overview{flex:1;display:flex;flex-direction:column;min-height:0}
+.sse-card{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--bg2);border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.sse-card-hd{padding:8px 12px;border-bottom:1px solid var(--border);font-size:10px;font-weight:600;flex-shrink:0;display:flex;align-items:center;gap:6px;color:var(--ink)}
+.sse-card-hd .cnt{font-family:var(--mono);font-size:9px;color:var(--faint);margin-left:auto}
+#sseFeed{flex:1;overflow-y:auto;padding:6px 10px;font-family:var(--mono);font-size:13px;line-height:1.65}
+.sse-e{display:flex;gap:6px;padding:3px 0;border-bottom:1px solid var(--border);color:var(--dim)}
+.sse-e:last-child{border-bottom:none}
+.sse-e .sd{width:5px;height:5px;border-radius:50%;flex-shrink:0;margin-top:5px}
+.sd.on{background:var(--teal)}.sd.ok{background:var(--faint)}.sd.wn{background:var(--amber)}.sd.fl{background:var(--coral)}
+.sse-e .ss{color:var(--faint);font-size:10px;flex-shrink:0;width:42px}
+.sse-e .sm{flex:1;font-size:13px}
+
+/* ── Other panels (scrollable) ── */
+.panel{display:none}.panel.on{display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto}
+.card{background:var(--bg2);border:1px solid var(--border);border-radius:6px;margin-bottom:8px;flex-shrink:0}
+.card-hd{padding:8px 12px;border-bottom:1px solid var(--border);font-size:11px;font-weight:600;display:flex;align-items:center;gap:6px}
+.card-hd .cnt{font-family:var(--mono);font-size:9px;color:var(--faint);margin-left:auto}
+.card-bd{padding:8px 12px}
+
+/* ── File list ── */
+.stage-group{margin-bottom:12px}
+.stage-group-title{font-size:9px;font-family:var(--mono);color:var(--faint);text-transform:uppercase;padding:3px 0 5px;border-bottom:1px solid var(--border);margin-bottom:3px;display:flex;align-items:center;gap:5px}
+.sg-badge{background:var(--faint2);color:var(--dim);font-size:8px;padding:1px 4px;border-radius:3px}
+.file{display:flex;align-items:center;gap:7px;padding:5px 0;border-bottom:1px solid var(--border);font-size:11px}
+.file:last-child{border-bottom:none}
+.file .fi{font-size:14px;width:20px;text-align:center;flex-shrink:0}
+.file .fn{font-weight:500;flex:1;cursor:pointer;transition:.1s}.file .fn:hover{color:var(--teal)}
+.file .fp{font-family:var(--mono);font-size:8px;color:var(--faint)}
+.file-actions{display:flex;gap:3px;flex-shrink:0}
+
+/* ── History panel ── */
+.run-item{background:var(--bg3);border:1px solid var(--border);border-radius:5px;padding:9px 11px;margin-bottom:7px;transition:.15s;flex-shrink:0}
+.run-item:hover{border-color:var(--border2)}
+.run-item.active-run{border-color:rgba(45,212,191,.3);background:rgba(45,212,191,.03)}
+.run-item-topic{font-size:12px;font-weight:600;color:var(--ink);margin-bottom:3px}
+.run-item-meta{font-size:9px;font-family:var(--mono);color:var(--faint);display:flex;gap:10px;margin-bottom:5px}
+.run-item-actions{display:flex;gap:3px;flex-wrap:wrap}
+
+/* ── Modal ── */
+.modal-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:100;align-items:center;justify-content:center}
+.modal-overlay.show{display:flex}
+.modal{background:var(--bg2);border:1px solid var(--border2);border-radius:8px;width:92%;max-width:860px;max-height:88vh;display:flex;flex-direction:column}
+.modal-hd{padding:10px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:7px;font-size:11px;font-weight:600;flex-shrink:0}
+.modal-hd .modal-acts{margin-left:auto;display:flex;gap:5px;align-items:center}
+.modal-close{cursor:pointer;font-size:16px;color:var(--faint);background:none;border:none}
+/* raw (non-md) */
+.modal-bd-raw{padding:12px 14px;overflow-y:auto;flex:1;font-family:var(--mono);font-size:11px;color:var(--dim);white-space:pre-wrap;line-height:1.75;background:var(--bg3)}
+/* rendered markdown */
+.modal-bd-md{padding:14px 18px;overflow-y:auto;flex:1;font-size:13px;color:var(--dim);line-height:1.8;background:var(--bg3)}
+/* HTML iframe */
+.modal-bd-html{flex:1;border:none;background:#1a1a2e;width:100%}
+/* TeX source */
+.modal-bd-tex{padding:12px 14px;overflow-y:auto;flex:1;font-family:var(--mono);font-size:11px;color:#a8d8a8;white-space:pre-wrap;line-height:1.65;background:#0d1117}
+.modal-bd-md h1,.modal-bd-md h2,.modal-bd-md h3{color:var(--ink);margin:14px 0 6px;line-height:1.3}
+.modal-bd-md h1{font-size:16px;border-bottom:1px solid var(--border);padding-bottom:5px}
+.modal-bd-md h2{font-size:14px}.modal-bd-md h3{font-size:13px}
+.modal-bd-md p{margin-bottom:8px}
+.modal-bd-md ul,.modal-bd-md ol{padding-left:18px;margin-bottom:8px}
+.modal-bd-md pre{background:var(--bg);border:1px solid var(--border);border-radius:5px;padding:10px 12px;overflow-x:auto;margin:8px 0}
+.modal-bd-md code{font-family:var(--mono);font-size:11px;background:var(--bg);padding:1px 4px;border-radius:3px}
+.modal-bd-md pre code{background:none;padding:0}
+.modal-bd-md table{border-collapse:collapse;width:100%;font-size:11px;margin:8px 0}
+.modal-bd-md th,.modal-bd-md td{border:1px solid var(--border2);padding:4px 8px;text-align:left}
+.modal-bd-md th{background:var(--bg2);color:var(--ink)}
+.modal-bd-md blockquote{border-left:3px solid var(--teal);padding-left:10px;color:var(--faint);margin:6px 0}
+.modal-bd-md .katex{font-size:1em!important}
+
+::-webkit-scrollbar{width:4px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--faint2);border-radius:2px}
+</style></head>
+<body>
+<div class="app">
+<aside class="side">
+  <div class="side-hd"><div class="side-logo">⚡</div><div class="side-title">Power Research Agent</div></div>
+  <nav class="side-nav">
+    <div class="ngrp"><div class="ngrp-title">研究流水线</div><div id="stageMenu"></div></div>
+    <div class="ngrp">
+      <div class="ngrp-title">成果</div>
+      <a class="nitem on" onclick="showPanel('overview')"><span class="ic">📊</span>概览</a>
+      <a class="nitem" onclick="showPanel('files')"><span class="ic">📁</span>产物文件 <span class="badge bp" id="fileCount">0</span></a>
+      <a class="nitem" onclick="showPanel('paperbank')"><span class="ic">📚</span>Paper库 <span class="badge bp" id="paperBankCount">0</span></a>
+      <a class="nitem" onclick="showPanel('history')"><span class="ic">🗂</span>历史研究 <span class="badge bp" id="historyCount">0</span></a>
+      <a class="nitem" onclick="showPanel('registry')"><span class="ic">🔗</span>注册表</a>
+      <a class="nitem" onclick="showPanel('wiki')"><span class="ic">📝</span>Wiki</a>
+    </div>
+  </nav>
+  <div class="side-footer">
+    <div class="pbar"><div class="pfill" id="pfill" style="width:0%"></div></div>
+    <div class="plbl" id="prog">0/6</div>
+  </div>
+</aside>
+
+<main class="main">
+  <div class="topbar">
+    <div class="dot live" id="liveDot"></div>
+    <span class="st" id="navStatus">就绪</span>
+    <span class="topic-chip" id="topicChip" style="display:none"></span>
+    <div class="spc"></div>
+    <button class="btn" onclick="openFolder()">📂 打开目录</button>
+    <button class="btn pri" id="btnStart" onclick="startPipeline()">▶ 新建研究</button>
+    <button class="btn warn" id="btnPause" onclick="pausePipeline()" disabled>⏸ 暂停</button>
+    <button class="btn" id="btnResume" onclick="resumePipeline()" disabled>▶ 继续</button>
+    <button class="btn danger" id="btnReset" onclick="doReset()" disabled>🔄 重置</button>
+  </div>
+
+  <div class="content">
+    <!-- Approval banner -->
+    <div class="approval-banner" id="approvalBanner">
+      <h4 id="approvalTitle">⏸ 等待研究人员确认</h4>
+      <p id="approvalMsg">—</p>
+      <div class="ab-btns">
+        <button class="btn pri" id="btnApprove" onclick="approveCurrentStage()">✅ 确认，进入下一阶段</button>
+        <button class="btn" onclick="pausePipeline()">⏸ 暂停输入意见</button>
+      </div>
+    </div>
+    <!-- Redirect box -->
+    <div class="redirect" id="redirectBox">
+      <h4>🔄 输入修正意见</h4>
+      <textarea id="redirectInput" placeholder="描述你的调整方向，Agent 将在继续时参考..."></textarea>
+      <div class="acts">
+        <button class="btn pri" onclick="sendRedirect()">发送并继续</button>
+        <button class="btn" onclick="cancelRD()">取消</button>
+      </div>
+    </div>
+
+    <!-- Overview panel: KPI + SSE fills remaining space -->
+    <div id="panel-overview">
+      <div class="kpi-row">
+        <div class="kpi"><div class="kpi-label">当前阶段</div><div class="kpi-val" id="kpiStage" style="color:var(--teal)">—</div><div class="kpi-desc" id="kpiName">未启动</div></div>
+        <div class="kpi"><div class="kpi-label">完成</div><div class="kpi-val" id="kpiDone" style="color:var(--green)">0</div><div class="kpi-desc">/6</div></div>
+        <div class="kpi"><div class="kpi-label">Agent</div><div class="kpi-val" id="kpiAgent" style="color:var(--blue);font-size:14px">空闲</div><div class="kpi-desc" id="kpiAgentD">—</div></div>
+        <div class="kpi"><div class="kpi-label">产物</div><div class="kpi-val" id="kpiFiles" style="color:var(--purple)">0</div><div class="kpi-desc">文件</div></div>
+      </div>
+      <div class="sse-card">
+        <div class="sse-card-hd">📡 SSE 事件流 <span class="cnt" id="sseCount">0 条</span></div>
+        <div id="sseFeed"><div class="sse-e"><span class="sd ok"></span><span class="ss">system</span><span class="sm">等待连接...</span></div></div>
+      </div>
+    </div>
+
+    <!-- Files panel -->
+    <div id="panel-files" class="panel">
+      <div class="card">
+        <div class="card-hd">📁 产物文件
+          <button class="btn sm" onclick="openFolder()" style="margin-left:6px">📂 Finder</button>
+          <div style="display:flex;gap:2px;margin-left:8px">
+            <button id="btnLite" class="btn sm pri" onclick="setFileMode('lite')">轻量</button>
+            <button id="btnFull" class="btn sm" onclick="setFileMode('full')">全量</button>
+          </div>
+          <span class="cnt" id="fileCount2">0 个文件</span>
+        </div>
+        <div class="card-bd" id="wsContent"><div style="text-align:center;padding:20px;color:var(--faint);font-size:11px">启动研究后在此按阶段显示产物</div></div>
+      </div>
+    </div>
+
+    <!-- Paper bank panel -->
+    <div id="panel-paperbank" class="panel">
+      <div class="card">
+        <div class="card-hd">📚 高质量 Paper 库
+          <button class="btn sm" onclick="refreshPaperBank()" style="margin-left:6px">刷新</button>
+          <span class="cnt" id="paperBankCnt2">0 篇</span>
+        </div>
+        <div class="card-bd" style="display:grid;gap:12px">
+          <div id="paperBankStatus" style="font-size:11px;color:var(--dim);line-height:1.7">—</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div style="border:1px solid var(--border);border-radius:6px;padding:10px;background:var(--bg2)">
+              <div style="font-size:11px;font-weight:700;margin-bottom:8px">上传 PDF / 批量导入 JSON / CSV</div>
+              <input id="paperBankFile" type="file" multiple accept=".pdf,.json,.csv,application/pdf,text/csv,application/json"
+                style="width:100%;font-size:11px;color:var(--dim);margin-bottom:8px">
+              <div style="display:flex;gap:6px;margin-bottom:8px">
+                <select id="paperBankDomain" style="flex:1;background:var(--bg);border:1px solid var(--border2);color:var(--ink);font-size:11px;padding:6px;border-radius:4px">
+                  <option value="power_system_pack">power_system_pack</option>
+                  <option value="ml_pack">ml_pack</option>
+                </select>
+                <button class="btn pri" onclick="uploadPaperBankFile()">上传/导入</button>
+              </div>
+              <div style="font-size:10px;color:var(--faint);line-height:1.6">
+                PDF 会保存原文并自动抽取 title / abstract；JSON: 数组或 {"papers":[...]}；CSV 表头支持 title, abstract, year, venue, authors, doi, arxiv_id, url, tags, notes。
+              </div>
+            </div>
+            <div style="border:1px solid var(--border);border-radius:6px;padding:10px;background:var(--bg2)">
+              <div style="font-size:11px;font-weight:700;margin-bottom:8px">单篇新增</div>
+              <input id="pbTitle" placeholder="Title" style="width:100%;margin-bottom:6px;background:var(--bg);border:1px solid var(--border2);color:var(--ink);font-size:11px;padding:6px;border-radius:4px">
+              <textarea id="pbAbstract" placeholder="Abstract / notes" style="width:100%;min-height:60px;margin-bottom:6px;background:var(--bg);border:1px solid var(--border2);color:var(--ink);font-size:11px;padding:6px;border-radius:4px"></textarea>
+              <div style="display:flex;gap:6px;margin-bottom:6px">
+                <input id="pbYear" placeholder="Year" style="width:70px;background:var(--bg);border:1px solid var(--border2);color:var(--ink);font-size:11px;padding:6px;border-radius:4px">
+                <input id="pbVenue" placeholder="Venue" style="flex:1;background:var(--bg);border:1px solid var(--border2);color:var(--ink);font-size:11px;padding:6px;border-radius:4px">
+              </div>
+              <button class="btn pri" onclick="addPaperBankOne()">加入 Paper库</button>
+            </div>
+          </div>
+          <div>
+            <div style="display:flex;gap:6px;margin-bottom:8px">
+              <input id="paperBankQuery" placeholder="搜索本地 paper bank..." style="flex:1;background:var(--bg);border:1px solid var(--border2);color:var(--ink);font-size:11px;padding:7px;border-radius:4px" onkeydown="if(event.key==='Enter')searchPaperBank()">
+              <button class="btn" onclick="searchPaperBank()">搜索</button>
+            </div>
+            <div id="paperBankResults" style="font-size:11px;color:var(--dim);line-height:1.7"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- History panel -->
+    <div id="panel-history" class="panel">
+      <div class="card">
+        <div class="card-hd">🗂 历史研究记录 <span class="cnt" id="historyCnt2">0 次</span></div>
+        <div class="card-bd" id="historyContent"><div style="text-align:center;padding:20px;color:var(--faint);font-size:11px">开始研究后历史在此显示</div></div>
+      </div>
+    </div>
+
+    <!-- Registry panel -->
+    <div id="panel-registry" class="panel">
+      <div class="card"><div class="card-hd">🔗 运行注册表</div><div class="card-bd" id="regContent"><div style="text-align:center;padding:20px;color:var(--faint);font-size:11px">—</div></div></div>
+    </div>
+
+    <!-- Wiki panel -->
+    <div id="panel-wiki" class="panel">
+      <div class="card"><div class="card-hd">📝 研究 Wiki</div><div class="card-bd" id="wikiContent"><div style="text-align:center;padding:20px;color:var(--faint);font-size:11px">—</div></div></div>
+    </div>
+  </div>
+</main>
+</div>
+
+<!-- New Research modal -->
+<div class="modal-overlay" id="newResearchModal" style="z-index:2000" onclick="if(event.target===this)closeNewResearch()">
+  <div class="modal" style="max-width:520px;max-height:360px">
+    <div class="modal-hd">
+      <span>▶ 新建研究</span>
+      <button class="modal-close" onclick="closeNewResearch()">×</button>
+    </div>
+    <div style="padding:16px 18px;display:flex;flex-direction:column;gap:12px;background:var(--bg3);flex:1">
+      <div>
+        <label style="font-size:10px;color:var(--faint);font-family:var(--mono);display:block;margin-bottom:4px">研究主题 *</label>
+        <input id="nrTopic" type="text" placeholder="基于深度强化学习的微电网能量管理与孤岛检测协同优化"
+          style="width:100%;background:var(--bg);border:1px solid var(--border2);border-radius:4px;color:var(--ink);font-size:12px;padding:7px 10px;font-family:var(--sans)"
+          onkeydown="if(event.key==='Enter')doStartPipeline()">
+      </div>
+      <div>
+        <label style="font-size:10px;color:var(--faint);font-family:var(--mono);display:block;margin-bottom:4px">研究方向提示（可选）— Agent 将在文献搜索时重点关注以下方向</label>
+        <textarea id="nrDirections" placeholder="例如：重点关注分布式优化方法；聚焦电解槽调度与需求响应协同；优先搜索2022年后的综述文献..."
+          style="width:100%;background:var(--bg);border:1px solid var(--border2);border-radius:4px;color:var(--ink);font-size:12px;padding:7px 10px;font-family:var(--sans);resize:vertical;min-height:70px;line-height:1.5"></textarea>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn" onclick="closeNewResearch()">取消</button>
+        <button class="btn pri" onclick="doStartPipeline()">▶ 开始研究</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Stage events modal -->
+<div class="modal-overlay" id="stageEventsModal" onclick="if(event.target===this)closeStageEvents()">
+  <div class="modal" style="max-width:760px">
+    <div class="modal-hd">
+      <span id="stageEventsTitle">📡 事件流</span>
+      <div class="modal-acts"><button class="modal-close" onclick="closeStageEvents()">×</button></div>
+    </div>
+    <div id="stageEventsBd" style="padding:10px 14px;overflow-y:auto;flex:1;background:var(--bg3)"></div>
+  </div>
+</div>
+
+<!-- File preview modal -->
+<div class="modal-overlay" id="fileModal">
+  <div class="modal">
+    <div class="modal-hd">
+      <span id="modalTitle">📄</span>
+      <div class="modal-acts">
+        <button class="btn sm" onclick="openCurrentFile()">🔗 默认程序打开</button>
+        <button class="btn sm" onclick="downloadCurrentFile()">⬇ 下载</button>
+        <button class="modal-close" onclick="closeModal()">×</button>
+      </div>
+    </div>
+    <div id="modalContent" class="modal-bd-raw"></div>
+  </div>
+</div>
+
+<script>
+let stages=[], paused=false, currentStage='stage1', _evtCursor=0, _sseCount=0;
+let _currentTopic='', _currentRunDir='', _currentFilePath='', _currentRunId='';
+let _browsingRunId='', _browsingTopic='';
+let _approvalDismissedAt=0;
+let _waitingStage='';
+let _fileMode='lite'; // 'lite' | 'full'
+
+async function api(p,o={}){
+  try{
+    const r=await fetch('/api'+p,{headers:{'Content-Type':'application/json'},...o});
+    const text=await r.text();
+    let data={};
+    if(text){
+      try{data=JSON.parse(text)}catch(_){data={detail:text}}
+    }
+    if(!r.ok){
+      const detail=data.detail||data;
+      const msg=(detail&&detail.message)||('API '+r.status);
+      const issues=(detail&&Array.isArray(detail.issues))?('：'+detail.issues.slice(0,6).join('；')):'';
+      addSSE('fl','system',msg+issues);
+      return null;
+    }
+    return data;
+  }catch(e){
+    addSSE('fl','system','API错: '+e.message);
+    return null;
+  }
+}
+
+/* ── SSE polling ── */
+async function pollEvents(){
+  const d=document.getElementById('liveDot'), s=document.getElementById('navStatus');
+  try{
+    const r=await fetch('/api/events?since='+_evtCursor);
+    if(!r.ok)throw Error(r.status);
+    const j=await r.json();
+    d.className='dot live'; s.textContent='已连接';
+    for(const e of j.events){
+      if(isKeySSE(e)) addSSE(e.dot,e.stage,e.msg);
+      // 只要消息里含有「请点击」「等待确认」「⏸」且非system，就显示确认Banner
+      if(e.stage!=='system'&&(e.msg.includes('请点击上方')||e.msg.includes('等待确认')||e.msg.includes('⏸ '))){showApproval(e.msg,e.stage)}
+    }
+    _evtCursor=j.cursor||j.total||_evtCursor;
+  }catch(e){d.className='dot dead'; s.textContent='重连中...'}
+  setTimeout(pollEvents,2000);
+}
+function isKeySSE(e){
+  const msg=e.msg||'', stage=e.stage||'';
+  const noisyTool =
+    msg.startsWith('📝 write_file')||
+    msg.includes('已写入 ')||
+    msg.startsWith('🔧 read_file')||
+    msg.startsWith('🔍 query_artifacts')||
+    msg.includes('query_artifacts(')||
+    msg.includes('read_file')||
+    msg.includes('get_research_notes')||
+    msg.includes('add_research_notes')||
+    msg.includes('update_world_model')||
+    msg.includes('render_html')||
+    msg.includes('预览:')||
+    msg.includes('笔记已追加');
+  const critical =
+    e.dot==='wn'||e.dot==='fl'||
+    msg.includes('🔴')||
+    msg.includes('预算')||
+    msg.includes('质量门')||
+    msg.includes('final paper')||
+    msg.includes('Final paper')||
+    msg.includes('Stage5 自动收束')||
+    msg.includes('自动组装')||
+    msg.includes('PDF 编译')||
+    msg.includes('compile_pdf')||
+    msg.includes('package_final_paper')||
+    msg.includes('全部 6 个阶段完成')||
+    msg.includes('请检查产物')||
+    msg.includes('确认')||
+    msg.includes('等待')||
+    msg.includes('⏸');
+  if(noisyTool&&!critical)return false;
+  if(critical)return true;
+  if(stage==='system'){
+    return msg.includes('启动')||msg.includes('恢复')||msg.includes('选题锁定')||msg.includes('预算账本')||msg.includes('完成');
+  }
+  if(msg.includes('▶ ')||msg.includes('✅ ')){
+    return msg.includes('开始')||msg.includes('已全部完成')||msg.includes('通过')||msg.includes('进入下一阶段');
+  }
+  if(msg.includes('[进度]')){
+    return stage==='stage5'||stage==='stage6';
+  }
+  if(msg.includes('[统计]')||msg.includes('[图表]')||msg.includes('[评审]'))return true;
+  if(msg.includes('gap-to-idea')||msg.includes('Gap Trace')||msg.includes('冠军 idea'))return true;
+  return false;
+}
+/* ── SSE message renderer: converts markdown tables/code to clean HTML ── */
+function renderSSEMsg(msg){
+  // markdown table → <table>
+  const lines = msg.split('\n');
+  let out = [], inTable = false, tableRows = [];
+  for(let i=0;i<lines.length;i++){
+    const l = lines[i].trim();
+    if(l.startsWith('|') && l.endsWith('|')){
+      // skip separator rows like |---|---|
+      if(/^\|[\s\-\|:]+\|$/.test(l)){ inTable=true; continue; }
+      inTable = true;
+      tableRows.push(l.slice(1,-1).split('|').map(c=>c.trim()));
+    } else {
+      if(inTable && tableRows.length){
+        let th = tableRows[0], trs = tableRows.slice(1);
+        let t = '<table style="border-collapse:collapse;width:100%;font-size:11px;margin:4px 0">';
+        t += '<tr>'+th.map(c=>'<th style="padding:3px 7px;border:1px solid var(--border2);background:var(--bg2);color:var(--ink);text-align:left">'+escHtml(c)+'</th>').join('')+'</tr>';
+        trs.forEach(r=>{ t+='<tr>'+r.map(c=>'<td style="padding:3px 7px;border:1px solid var(--border);color:var(--dim)">'+escHtml(c)+'</td>').join('')+'</tr>'; });
+        t += '</table>'; out.push(t);
+        tableRows=[]; inTable=false;
+      }
+      if(l) out.push('<span>'+escHtml(l)+'</span>');
+    }
+  }
+  if(inTable && tableRows.length){
+    let th=tableRows[0],trs=tableRows.slice(1);
+    let t='<table style="border-collapse:collapse;width:100%;font-size:11px;margin:4px 0">';
+    t+='<tr>'+th.map(c=>'<th style="padding:3px 7px;border:1px solid var(--border2);background:var(--bg2);color:var(--ink);text-align:left">'+escHtml(c)+'</th>').join('')+'</tr>';
+    trs.forEach(r=>{t+='<tr>'+r.map(c=>'<td style="padding:3px 7px;border:1px solid var(--border);color:var(--dim)">'+escHtml(c)+'</td>').join('')+'</tr>';});
+    t+='</table>'; out.push(t);
+  }
+  return out.join('<br>');
+}
+
+function addSSE(dot,stage,msg){
+  const f=document.getElementById('sseFeed');
+  const div=document.createElement('div'); div.className='sse-e';
+  div.innerHTML='<span class="sd '+dot+'"></span><span class="ss">'+stage+'</span><div class="sm" style="flex:1;min-width:0">'+renderSSEMsg(msg)+'</div>';
+  f.prepend(div);
+  if(f.children.length>400)f.lastChild.remove();
+  _sseCount++; document.getElementById('sseCount').textContent=_sseCount+' 条';
+}
+
+/* ── File mode toggle ── */
+function setFileMode(mode){
+  _fileMode=mode;
+  document.getElementById('btnLite').className='btn sm'+(mode==='lite'?' pri':'');
+  document.getElementById('btnFull').className='btn sm'+(mode==='full'?' pri':'');
+  refreshPanel('files');
+}
+
+/* ── Stage events modal ── */
+const STAGE_LABELS_MAP={stage1:'S1 文献搜索',stage2:'S2 理论梳理',stage3:'S3 模型设计',stage4:'S4 实验与证据整合',stage5:'S5 论文写作',stage6:'S6 论文审查'};
+async function showStageEvents(sid){
+  const label = STAGE_LABELS_MAP[sid]||sid;
+  document.getElementById('stageEventsTitle').textContent = '📡 '+label+' 事件流';
+  const bd = document.getElementById('stageEventsBd');
+  bd.innerHTML = '<div style="color:var(--faint);font-size:11px;padding:12px">加载中...</div>';
+  document.getElementById('stageEventsModal').classList.add('show');
+  const r = await api('/events/stage/'+sid);
+  if(!r||!r.events||r.events.length===0){
+    bd.innerHTML='<div style="color:var(--faint);font-size:11px;padding:12px">该阶段暂无事件记录（需先运行该阶段）</div>';
+    return;
+  }
+  bd.innerHTML = r.events.map(e=>{
+    const dot = e.dot||'ok';
+    const dotColor = {on:'var(--teal)',ok:'var(--faint)',wn:'var(--amber)',fl:'var(--coral)'}[dot]||'var(--faint)';
+    return '<div style="display:flex;gap:8px;padding:5px 0;border-bottom:1px solid var(--border);align-items:flex-start">'
+      +'<span style="width:6px;height:6px;border-radius:50%;background:'+dotColor+';flex-shrink:0;margin-top:6px"></span>'
+      +'<span style="font-family:var(--mono);font-size:9px;color:var(--faint);flex-shrink:0;width:46px;padding-top:1px">'+(e.ts||'').slice(11,19)+'</span>'
+      +'<div style="flex:1;font-size:12px;color:var(--dim);line-height:1.6">'+renderSSEMsg(e.msg||e.message||'')+'</div>'
+      +'</div>';
+  }).join('');
+}
+function closeStageEvents(){ document.getElementById('stageEventsModal').classList.remove('show'); }
+function showApproval(msg,stageId=''){
+  // 如果用户刚刚点了确认（5秒内），不重复显示
+  if(Date.now()-_approvalDismissedAt<5000) return;
+  if(stageId) _waitingStage=stageId;
+  document.getElementById('approvalBanner').classList.add('show');
+  document.getElementById('approvalMsg').textContent=msg;
+  // 同步更新标题（阶段名）
+  const titleEl=document.getElementById('approvalTitle');
+  if(titleEl) titleEl.textContent='⏸ 阶段完成 — 请确认后继续';
+}
+function hideApproval(){
+  _approvalDismissedAt=Date.now();
+  document.getElementById('approvalBanner').classList.remove('show');
+}
+function escHtml(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function escAttr(s){return String(s).replace(/'/g,"\\'")}
+
+/* ── Curated paper bank ── */
+function csvSplit(line){
+  const out=[]; let cur='', q=false;
+  for(let i=0;i<line.length;i++){
+    const ch=line[i], nx=line[i+1];
+    if(ch==='"'&&q&&nx==='"'){cur+='"';i++;continue}
+    if(ch==='"'){q=!q;continue}
+    if(ch===','&&!q){out.push(cur.trim());cur='';continue}
+    cur+=ch;
+  }
+  out.push(cur.trim()); return out;
+}
+function normalizePaperRecord(p,domain){
+  const tags=Array.isArray(p.tags)?p.tags:String(p.tags||'').split(/[;,]/).map(x=>x.trim()).filter(Boolean);
+  const authors=Array.isArray(p.authors)?p.authors:String(p.authors||'').split(/[;,]/).map(x=>x.trim()).filter(Boolean);
+  return {
+    title:String(p.title||p.name||'').trim(),
+    abstract:String(p.abstract||p.summary||'').trim(),
+    domain_pack:p.domain_pack||domain||'power_system_pack',
+    year:p.year?Number(p.year):null,
+    venue:String(p.venue||p.journal||p.conference||'').trim(),
+    authors, doi:String(p.doi||'').trim(), arxiv_id:String(p.arxiv_id||p.arxiv||'').trim(),
+    url:String(p.url||p.pdf_url||'').trim(), tags,
+    notes:String(p.notes||'').trim(), source:p.source||'researcher_upload'
+  };
+}
+async function refreshPaperBank(){
+  const r=await api('/pipeline/paper-bank/status'); if(!r)return;
+  const st=r.status||{}; const n=st.paper_count||0;
+  document.getElementById('paperBankCount').textContent=n;
+  document.getElementById('paperBankCount').className=n?'badge ba':'badge bp';
+  document.getElementById('paperBankCnt2').textContent=n+' 篇';
+  document.getElementById('paperBankStatus').innerHTML=
+    '<b>路径</b>: '+escHtml(st.path||'—')+'<br><b>领域分布</b>: '+escHtml(JSON.stringify(st.counts_by_domain_pack||{}))+
+    '<br><b>支持 pack</b>: '+escHtml((st.supported_domain_packs||[]).join(', '));
+}
+async function addPaperRecord(p){
+  if(!p.title)return {ok:false,error:'missing title'};
+  const r=await api('/pipeline/paper-bank/add',{method:'POST',body:JSON.stringify(p)});
+  return {ok:!!r,result:r?.result||''};
+}
+async function uploadPdfPaper(file,domain){
+  const qs='?domain_pack='+encodeURIComponent(domain)+'&notes='+encodeURIComponent('Uploaded from Paper库 UI');
+  const r=await fetch('/api/pipeline/paper-bank/upload-pdf'+qs,{
+    method:'POST',
+    headers:{'Content-Type':'application/pdf','X-Filename':encodeURIComponent(file.name)},
+    body:file
+  });
+  if(!r.ok){
+    let msg='HTTP '+r.status;
+    try{const j=await r.json(); msg=j.detail||msg;}catch(_){}
+    return {ok:false,error:msg};
+  }
+  const data=await r.json();
+  return {ok:true,result:data.result||'',paper:data.paper||{}};
+}
+async function addPaperBankOne(){
+  const domain=document.getElementById('paperBankDomain').value;
+  const p=normalizePaperRecord({
+    title:document.getElementById('pbTitle').value,
+    abstract:document.getElementById('pbAbstract').value,
+    year:document.getElementById('pbYear').value,
+    venue:document.getElementById('pbVenue').value,
+  },domain);
+  const r=await addPaperRecord(p);
+  addSSE(r.ok?'ok':'fl','paper-bank',r.ok?'已加入: '+p.title:'加入失败: '+r.error);
+  if(r.ok){['pbTitle','pbAbstract','pbYear','pbVenue'].forEach(id=>document.getElementById(id).value='');}
+  refreshPaperBank();
+}
+async function uploadPaperBankFile(){
+  const files=Array.from(document.getElementById('paperBankFile').files||[]);
+  if(!files.length){addSSE('wn','paper-bank','请先选择 PDF、JSON 或 CSV 文件');return}
+  const domain=document.getElementById('paperBankDomain').value;
+  let ok=0, fail=0;
+  for(const f of files){
+    if(f.name.toLowerCase().endsWith('.pdf')){
+      const r=await uploadPdfPaper(f,domain);
+      if(r.ok)ok++; else{fail++; addSSE('fl','paper-bank','PDF 上传失败 '+f.name+': '+r.error);}
+      continue;
+    }
+    const text=await f.text(); let records=[];
+    try{
+      if(f.name.toLowerCase().endsWith('.json')){
+        const data=JSON.parse(text); records=Array.isArray(data)?data:(data.papers||[]);
+      }else{
+        const lines=text.split(/\r?\n/).filter(x=>x.trim());
+        const headers=csvSplit(lines.shift()||'').map(h=>h.trim());
+        records=lines.map(line=>{const vals=csvSplit(line); const o={}; headers.forEach((h,i)=>o[h]=vals[i]||''); return o;});
+      }
+    }catch(e){fail++; addSSE('fl','paper-bank','解析失败 '+f.name+': '+e.message); continue}
+    for(const raw of records){
+      const p=normalizePaperRecord(raw,domain);
+      const r=await addPaperRecord(p); if(r.ok)ok++; else fail++;
+    }
+  }
+  addSSE(fail?'wn':'ok','paper-bank','上传/导入完成: '+ok+' 成功, '+fail+' 失败');
+  document.getElementById('paperBankFile').value='';
+  refreshPaperBank();
+}
+async function searchPaperBank(){
+  const query=document.getElementById('paperBankQuery').value.trim();
+  if(!query){refreshPaperBank();return}
+  const domain=document.getElementById('paperBankDomain').value;
+  const r=await api('/pipeline/paper-bank/search',{method:'POST',body:JSON.stringify({query,domain_pack:domain,limit:10})});
+  const papers=r?.papers||[];
+  document.getElementById('paperBankResults').innerHTML=papers.length?papers.map(p=>
+    '<div style="border-bottom:1px solid var(--border);padding:7px 0"><b>'+escHtml(p.title||'')+'</b> '+
+    '<span style="color:var(--faint)">('+escHtml(p.year||'')+', '+escHtml(p.venue||'')+')</span><br>'+
+    '<span style="color:var(--faint)">'+escHtml((p.abstract||'').slice(0,220))+'</span></div>'
+  ).join(''):'<div style="color:var(--faint)">无匹配结果</div>';
+}
+
+/* ── Stage sidebar ── */
+const STAGES=[
+  {id:'stage1',name:'文献搜索',icon:'📚'},{id:'stage2',name:'理论梳理',icon:'📖'},
+  {id:'stage3',name:'模型设计',icon:'🔧'},{id:'stage4',name:'实验证据',icon:'⚡'},
+  {id:'stage5',name:'论文写作',icon:'✍️'},{id:'stage6',name:'论文审查',icon:'🔍'},
+];
+function renderStages(){
+  document.getElementById('stageMenu').innerHTML=STAGES.map(s=>{
+    const st=stages.find(x=>x.id===s.id);
+    const state=st?st.state:'pending';
+    const cls=state==='active'?'ba':state==='completed'?'bc':state==='failed'?'bf':'bp';
+    return'<div class="nitem" onclick="clickStage(\''+s.id+'\')"><span class="ic">'+s.icon+'</span>'+s.name+'<span class="badge '+cls+'">'+state+'</span></div>';
+  }).join('');
+}
+function clickStage(sid){ showStageEvents(sid); }
+async function approveCurrentStage(){
+  // 禁用确认按钮防止重复点击
+  const btn=document.querySelector('.approval-banner .btn.pri');
+  if(btn){btn.disabled=true;btn.textContent='⏳ 处理中...';}
+  const sid=_waitingStage||currentStage;
+  const r=await api('/pipeline/stage/advance',{method:'POST',body:JSON.stringify({stage:sid,action:'approve'})});
+  if(r){
+    hideApproval();
+    _waitingStage='';
+  }
+  if(btn){btn.disabled=false;btn.textContent='✅ 确认，进入下一阶段';}
+  refreshState();
+}
+async function continueBudgetAndRun(){
+  const extra=120;
+  const extraWall=900;
+  const r=await api('/pipeline/budget/continue',{method:'POST',body:JSON.stringify({extra_tool_calls:extra,extra_wall_seconds:extraWall})});
+  if(r){addSSE('ok','budget','已追加预算并继续: '+(r.result||''));}
+  hideApproval();
+  refreshState();
+}
+
+/* ── Pipeline controls ── */
+function startPipeline(){
+  const m=document.getElementById('newResearchModal');
+  document.getElementById('nrTopic').value='';
+  document.getElementById('nrDirections').value='';
+  m.classList.add('show');
+  setTimeout(()=>document.getElementById('nrTopic').focus(),80);
+}
+function closeNewResearch(){
+  document.getElementById('newResearchModal').classList.remove('show');
+}
+async function doStartPipeline(){
+  const topic=(document.getElementById('nrTopic').value.trim())||'微电网DRL协同优化';
+  const directions=document.getElementById('nrDirections').value.trim();
+  closeNewResearch();
+  const r=await api('/pipeline/start',{method:'POST',body:JSON.stringify({mode:'mesoscopic',topic,directions})});
+  if(r&&r.status==='started'){
+    _currentTopic=topic; _currentRunDir=r.run_dir||'';
+    _browsingRunId=''; _browsingTopic=''; // 切换到新run，退出历史浏览模式
+    updateTopicChip(); hideApproval(); refreshState();
+  }
+}
+async function pausePipeline(){
+  const r=await api('/pipeline/pause',{method:'POST'});
+  if(r){paused=true;updateBtns();document.getElementById('redirectBox').classList.add('show')}
+}
+async function resumePipeline(){
+  await api('/pipeline/redirect',{method:'POST',body:JSON.stringify({message:'继续'})});
+  paused=false;updateBtns();document.getElementById('redirectBox').classList.remove('show');
+}
+async function sendRedirect(){
+  const msg=document.getElementById('redirectInput').value.trim()||'修正方向';
+  await api('/pipeline/redirect',{method:'POST',body:JSON.stringify({message:msg})});
+  paused=false;updateBtns();
+  document.getElementById('redirectBox').classList.remove('show');
+  document.getElementById('redirectInput').value='';
+  hideApproval(); refreshState();
+}
+function cancelRD(){document.getElementById('redirectBox').classList.remove('show');resumePipeline()}
+async function doReset(){
+  if(!confirm('重置将清空当前运行状态，workspace/runs/ 中的历史产物保留。确定？'))return;
+  await api('/pipeline/reset',{method:'POST'});
+  hideApproval(); _currentTopic=''; _currentRunDir='';
+  // 清空前端事件流 + 计数器
+  const f=document.getElementById('sseFeed');
+  if(f) f.innerHTML='';
+  _evtCursor=0; _sseCount=0;
+  const sc=document.getElementById('sseCount');
+  if(sc) sc.textContent='0 条';
+  updateTopicChip(); refreshState();
+}
+function updateTopicChip(){
+  const c=document.getElementById('topicChip');
+  if(_currentTopic){c.textContent='📌 '+_currentTopic;c.style.display='';}
+  else c.style.display='none';
+}
+function updateBtns(){
+  const started=stages.some(s=>s.state!=='pending');
+  document.getElementById('btnStart').disabled=false;
+  document.getElementById('btnPause').disabled=!started||paused;
+  document.getElementById('btnResume').disabled=!paused;
+  document.getElementById('btnReset').disabled=!started;
+}
+
+/* ── Folder / file ops ── */
+async function openFolder(runId=''){
+  await api('/workspace/open-folder'+(runId?'?run_id='+encodeURIComponent(runId):''));
+}
+async function openInApp(path,runId=''){
+  await api('/workspace/open?subpath='+encodeURIComponent(path)+(runId?'&run_id='+encodeURIComponent(runId):''));
+}
+function downloadFile(path,runId=''){
+  // 下载时用 fetch+Blob，以便重命名为「选题_原文件名」
+  const qs='/api/workspace/download?subpath='+encodeURIComponent(path)+(runId?'&run_id='+encodeURIComponent(runId):'');
+  fetch(qs).then(r=>{
+    const cd=r.headers.get('content-disposition')||'';
+    const origName=path.split('/').pop();
+    // 生成选题前缀（取当前选题前10个字，去掉特殊字符）
+    const topicSlug=(_currentTopic||'').replace(/[^\w一-龥]/g,'_').slice(0,15).replace(/_+$/,'');
+    const saveName=topicSlug?`${topicSlug}__${origName}`:origName;
+    return r.blob().then(b=>({b,saveName}));
+  }).then(({b,saveName})=>{
+    const url=URL.createObjectURL(b);
+    const a=document.createElement('a');
+    a.href=url; a.download=saveName; a.click();
+    URL.revokeObjectURL(url);
+  }).catch(()=>{
+    // 降级：直接跳转
+    window.location='/api/workspace/download?subpath='+encodeURIComponent(path)+(runId?'&run_id='+encodeURIComponent(runId):'');
+  });
+}
+function fileIcon(name){
+  const ext=name.split('.').pop().toLowerCase();
+  return{md:'📝',json:'🔵',yaml:'⚙️',yml:'⚙️',pdf:'📕',tex:'🧮',html:'🌐',htm:'🌐',txt:'📄'}[ext]||'📄';
+}
+
+/* ── Panel switching ── */
+function showPanel(name){
+  const panels=['overview','files','paperbank','history','registry','wiki'];
+  panels.forEach(p=>{
+    const el=document.getElementById('panel-'+p);
+    if(!el)return;
+    if(p==='overview'){el.style.display=p===name?'flex':'none';}
+    else{el.className='panel'+(p===name?' on':'');}
+  });
+  document.querySelectorAll('.nitem').forEach(e=>e.classList.remove('on'));
+  const labels={overview:'概览',files:'产物文件',paperbank:'Paper库',history:'历史研究',registry:'注册表',wiki:'Wiki'};
+  document.querySelectorAll('.nitem').forEach(e=>{if(e.textContent.includes(labels[name]||'X'))e.classList.add('on')});
+  refreshPanel(name);
+}
+
+/* ── File list renderer ── */
+// 新命名格式 stageN-XX-name.ext 优先匹配，旧格式兼容
+function guessStage(path){
+  const name=path.split('/').pop().toLowerCase();
+  if(/^stage5-(00-stats|01-ablation_raw|02-sensitivity_raw|03-results_analysis|04-ablation_summary)/.test(name))return'stage4';
+  // 新格式：stage1-01-xxx, stage2-01-xxx ...
+  const m=name.match(/^(stage\d+)-\d+-/);
+  if(m) return m[1];
+  // 旧格式兼容
+  const FILE_STAGE_LEGACY={
+    gap_table:'stage1',ranked_ideas:'stage1',
+    baseline_survey:'stage2',problem_spec:'stage2',
+    model_spec:'stage3',proof_sketch:'stage3',experiment_plan:'stage3',
+    run_registry:'stage4',experiment_summary:'stage4',
+    results_table:'stage4',ablation:'stage4',
+    paper_draft:'stage5',paper_final:'stage5',paper_review:'stage6',
+    checkpoints:'misc',run_history:'misc',
+  };
+  const stem=name.replace(/\.[^.]+$/,'');
+  for(const [k,v] of Object.entries(FILE_STAGE_LEGACY)){if(stem.includes(k))return v;}
+  const dir=path.includes('/')?path.split('/')[0]:'';
+  if(dir.startsWith('stage'))return dir;
+  if(dir==='research_wiki')return'stage4';
+  return'misc';
+}
+function renderFileList(files,container,runId=''){
+  if(!files||files.length===0){container.innerHTML='<div style="text-align:center;padding:20px;color:var(--faint);font-size:11px">暂无产物文件</div>';return;}
+  const groups={};
+  for(const f of files){const sg=guessStage(f.path);(groups[sg]=groups[sg]||[]).push(f);}
+  const order=['stage1','stage2','stage3','stage4','stage5','stage6','misc'];
+  const names={stage1:'S1 文献搜索',stage2:'S2 理论梳理',stage3:'S3 模型设计',stage4:'S4 实验与证据整合',stage5:'S5 论文写作',stage6:'S6 论文审查',misc:'其他'};
+  let html='';
+  for(const sg of order){
+    if(!groups[sg])continue;
+    html+='<div class="stage-group"><div class="stage-group-title"><span class="sg-badge">'+names[sg]+'</span><span style="margin-left:auto;font-size:8px">'+groups[sg].length+' 个</span></div>';
+    for(const f of groups[sg]){
+      const sz=f.size>1024?(f.size/1024).toFixed(1)+'KB':f.size+'B';
+      const rid=escAttr(runId);
+      html+='<div class="file"><span class="fi">'+fileIcon(f.name)+'</span><span class="fn" onclick="viewFile(\''+escAttr(f.path)+'\',\''+rid+'\')">'+escHtml(f.name)+'</span><span class="fp">'+sz+'</span><div class="file-actions"><button class="btn sm" onclick="openInApp(\''+escAttr(f.path)+'\',\''+rid+'\')" title="默认程序">🔗</button><button class="btn sm" onclick="downloadFile(\''+escAttr(f.path)+'\',\''+rid+'\')" title="下载">⬇</button></div></div>';
+    }
+    html+='</div>';
+  }
+  container.innerHTML=html;
+}
+
+/* ── Panel refresh ── */
+async function refreshPanel(name){
+  const cur=name||document.querySelector('.nitem.on')?.textContent?.trim()||'';
+
+  if(cur.includes('产物文件')||cur==='files'){
+    if(_browsingRunId){
+      // 正在查看历史run，重新拉取该run的文件（不覆盖视图头部）
+      const ws=await api('/workspace/files-by-run?run_id='+encodeURIComponent(_browsingRunId));
+      if(ws){
+        const files=(ws.entries||[]).filter(f=>!f.is_dir);
+        document.getElementById('fileCount').textContent=files.length;
+        document.getElementById('fileCount').className=files.length?'badge ba':'badge bp';
+        document.getElementById('fileCount2').textContent=files.length+' 个文件';
+        const listEl=document.getElementById('runFileList');
+        if(listEl) renderFileList(files,listEl,_browsingRunId);
+      }
+    } else {
+      // 查看当前run
+      const ws=await api('/workspace/files?mode='+_fileMode);
+      const files=(ws?.entries||[]).filter(f=>!f.is_dir);
+      document.getElementById('fileCount').textContent=files.length;
+      document.getElementById('fileCount').className=files.length?'badge ba':'badge bp';
+      document.getElementById('fileCount2').textContent=files.length+' 个文件';
+      renderFileList(files,document.getElementById('wsContent'));
+    }
+  }
+
+  if(cur.includes('Paper库')||cur==='paperbank'){
+    refreshPaperBank();
+  }
+
+  if(cur.includes('历史')||cur==='history'){
+    const hd=await api('/workspace/runs');
+    const runs=hd?.runs||[];
+    document.getElementById('historyCount').textContent=runs.length;
+    document.getElementById('historyCount').className=runs.length?'badge ba':'badge bp';
+    document.getElementById('historyCnt2').textContent=runs.length+' 次';
+    const d=document.getElementById('historyContent');
+    if(runs.length===0){d.innerHTML='<div style="text-align:center;padding:20px;color:var(--faint);font-size:11px">开始研究后历史记录在此显示</div>';return;}
+    const curRunName=_currentRunDir.split('/').pop()||'';
+    d.innerHTML=runs.map(r=>{
+      const isCur=r.run_id===curRunName;
+      const dt=r.started_at?new Date(r.started_at).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+      const lastSt=r.last_completed_stage?' · 完成至 '+r.last_completed_stage:'';
+      return'<div class="run-item'+(isCur?' active-run':'')+'"><div class="run-item-topic">'+(isCur?'🟢 ':'')+escHtml(r.topic)+'</div><div class="run-item-meta"><span>'+dt+'</span><span>'+r.file_count+' 个文件'+lastSt+'</span></div><div class="run-item-actions"><button class="btn sm" onclick="browseRun(\''+escAttr(r.run_id)+'\',\''+escAttr(r.topic)+'\')">📁 查看</button><button class="btn sm" onclick="resumeRun(\''+escAttr(r.run_id)+'\',\''+escAttr(r.topic)+'\')"'+(isCur?' disabled':'')+'>▶ 继续</button><button class="btn sm" onclick="openFolder(\''+escAttr(r.run_id)+'\')">🔗</button><button class="btn sm danger" onclick="deleteRun(\''+escAttr(r.run_id)+'\',\''+escAttr(r.topic)+'\')">🗑</button></div></div>';
+    }).join('');
+  }
+
+  if(cur.includes('注册表')||cur==='registry'){
+    const reg=await api('/workspace/registry');const d=document.getElementById('regContent');
+    if(reg&&Object.keys(reg.runs||{}).length>0){
+      d.innerHTML='<table style="width:100%;font-size:10px;border-collapse:collapse;font-family:var(--mono)"><tr style="color:var(--faint);border-bottom:1px solid var(--border)"><th style="padding:3px 5px;text-align:left">run_id</th><th>scenario</th><th>method</th><th style="text-align:right">cost</th><th>phy</th></tr>'+Object.entries(reg.runs).map(([id,r])=>'<tr style="border-bottom:1px solid var(--border)"><td style="padding:3px 5px;color:var(--teal)">'+id+'</td><td>'+(r.scenario||'—')+'</td><td>'+(r.method||'—')+'</td><td style="text-align:right">'+(r.metrics?.cost||'—')+'</td><td style="color:'+(r.physics_status==='PASS'?'var(--green)':'var(--coral)')+'">'+r.physics_status+'</td></tr>').join('')+'</table>';
+    }else d.innerHTML='<div style="text-align:center;padding:20px;color:var(--faint);font-size:11px">实验执行后显示</div>';
+  }
+
+  if(cur.includes('Wiki')||cur==='wiki'){
+    const wiki=await api('/workspace/wiki');const d=document.getElementById('wikiContent');
+    if(wiki?.content?.trim())d.innerHTML='<pre style="font-size:11px;color:var(--dim);line-height:1.6;white-space:pre-wrap;font-family:var(--mono)">'+escHtml(wiki.content)+'</pre>';
+    else d.innerHTML='<div style="text-align:center;padding:20px;color:var(--faint);font-size:11px">—</div>';
+  }
+}
+
+/* ── History run operations ── */
+async function browseRun(runId,topic){
+  const ws=await api('/workspace/files-by-run?run_id='+encodeURIComponent(runId));if(!ws)return;
+  // 记录正在查看的run，影响 refreshPanel 和下载命名
+  _browsingRunId = runId;
+  _browsingTopic = topic;
+  _currentTopic = topic; // 下载命名用
+  showPanel('files');
+  const d=document.getElementById('wsContent');
+  const curRunName=_currentRunDir.split('/').pop()||'';
+  const isCur=runId===curRunName;
+  const backBtn=isCur?'':('<button class="btn sm" onclick="backToCurrentRun()" style="margin-left:auto">↩ 返回当前研究</button>');
+  const header='<div style="background:rgba(45,212,191,.05);border:1px solid rgba(45,212,191,.15);border-radius:5px;padding:7px 11px;margin-bottom:8px;font-size:11px;color:var(--teal);display:flex;align-items:center;gap:8px">'+(isCur?'🟢 当前: ':'📂 历史: ')+'<strong>'+escHtml(topic)+'</strong> <span style="color:var(--faint);font-size:9px;font-family:var(--mono)">'+escHtml(runId)+'</span><button class="btn sm" onclick="openFolder(\''+escAttr(runId)+'\')" style="margin-left:8px">🔗 Finder</button>'+backBtn+'</div><div id="runFileList"></div>';
+  d.innerHTML=header;
+  const files=(ws.entries||[]).filter(f=>!f.is_dir);
+  document.getElementById('fileCount2').textContent=files.length+' 个文件';
+  renderFileList(files,document.getElementById('runFileList'),runId);
+}
+function backToCurrentRun(){
+  _browsingRunId=''; _browsingTopic='';
+  _currentTopic=_currentTopic||''; // 恢复当前run的topic
+  refreshPanel('files');
+}
+
+async function resumeRun(runId,topic){
+  if(!confirm('从「'+topic+'」上次完成的阶段继续？当前运行将被替换。'))return;
+  const r=await api('/pipeline/resume',{method:'POST',body:JSON.stringify({run_id:runId})});
+  if(r&&r.status==='resumed'){
+    _currentTopic=r.topic; _currentRunDir=r.run_dir||'';
+    updateTopicChip();
+    addSSE('on','system','▶ 已恢复: '+r.topic+' (从 '+r.resume_from+' 继续)');
+    showPanel('overview'); refreshState();
+  }
+}
+async function deleteRun(runId,topic){
+  if(!confirm('删除「'+topic+'」的所有产物文件？不可恢复。'))return;
+  const r=await api('/workspace/runs/'+encodeURIComponent(runId),{method:'DELETE'});
+  if(r&&r.status==='deleted'){addSSE('fl','system','已删除: '+topic);refreshPanel('history');refreshState();}
+}
+
+/* ── File preview modal ── */
+async function viewFile(path,runId=''){
+  const qs='/workspace/read?subpath='+encodeURIComponent(path)+(runId?'&run_id='+encodeURIComponent(runId):'');
+  const r=await api(qs);if(!r)return;
+  _currentFilePath=path; _currentRunId=runId;
+  const ext=path.toLowerCase().split('.').pop();
+  const fname=path.split('/').pop();
+  const bd=document.getElementById('modalContent');
+  const modal=document.getElementById('fileModal');
+
+  // 清除旧 iframe（防止残留）
+  const oldIframe=modal.querySelector('iframe.modal-bd-html');
+  if(oldIframe) oldIframe.remove();
+
+  const icons={md:'📝',html:'🌐',tex:'🧮',json:'📊',yaml:'⚙️',pdf:'📄'};
+  document.getElementById('modalTitle').textContent=(icons[ext]||'📄')+' '+fname;
+  modal.classList.add('show');
+
+  if(ext==='md'){
+    bd.style.display=''; bd.className='modal-bd-md';
+    bd.innerHTML=renderMarkdownWithMath(r.content);
+
+  }else if(ext==='html'){
+    // HTML：用 sandboxed iframe 渲染，支持完整 CSS/JS
+    bd.style.display='none';
+    const iframe=document.createElement('iframe');
+    iframe.className='modal-bd-html';
+    iframe.sandbox='allow-scripts allow-same-origin';
+    modal.querySelector('.modal').appendChild(iframe);
+    iframe.srcdoc=r.content;
+
+  }else if(ext==='tex'){
+    // TeX：高亮显示源码 + 提供编译 PDF 按钮
+    bd.style.display=''; bd.className='modal-bd-tex';
+    bd.textContent=r.content;
+    // 在标题栏添加"编译PDF"按钮（若不存在）
+    if(!document.getElementById('btnCompilePdf')){
+      const acts=document.querySelector('.modal-hd .modal-acts');
+      const btn=document.createElement('button');
+      btn.id='btnCompilePdf'; btn.className='btn sm';
+      btn.textContent='⚙️ 编译PDF';
+      btn.onclick=()=>compilePdfFromModal();
+      acts.prepend(btn);
+    }
+    document.getElementById('btnCompilePdf').style.display='';
+
+  }else if(ext==='pdf'){
+    bd.style.display=''; bd.className='modal-bd-raw';
+    bd.textContent='PDF 文件无法在此预览，请点击右上角「⬇ 下载」或「🔗 打开」查看。';
+
+  }else{
+    bd.style.display=''; bd.className='modal-bd-raw';
+    bd.textContent=r.content;
+  }
+
+  // 非 tex 时隐藏编译按钮
+  if(ext!=='tex'){
+    const b=document.getElementById('btnCompilePdf');
+    if(b) b.style.display='none';
+  }
+}
+
+async function compilePdfFromModal(){
+  if(!_currentFilePath) return;
+  const btn=document.getElementById('btnCompilePdf');
+  btn.textContent='⏳ 编译中...'; btn.disabled=true;
+  const r=await api('/workspace/compile-pdf',{method:'POST',body:JSON.stringify({subpath:_currentFilePath,run_id:_currentRunId||''})});
+  btn.textContent='⚙️ 编译PDF'; btn.disabled=false;
+  if(r) addSSE('on','pdf',r.result||JSON.stringify(r));
+}
+function openCurrentFile(){if(_currentFilePath)openInApp(_currentFilePath,_currentRunId)}
+function downloadCurrentFile(){if(_currentFilePath)downloadFile(_currentFilePath,_currentRunId)}
+function closeModal(){document.getElementById('fileModal').classList.remove('show')}
+document.getElementById('fileModal').addEventListener('click',function(e){if(e.target===this)closeModal()});
+
+/* ── State refresh ── */
+async function refreshState(){
+  const s=await api('/pipeline/stages');if(!s)return;
+  stages=s.stages; currentStage=s.current;
+  if(s.topic&&s.topic!==_currentTopic){_currentTopic=s.topic;updateTopicChip();}
+  if(s.run_dir&&s.run_dir!==_currentRunDir){_currentRunDir=s.run_dir;}
+  renderStages(); updateBtns();
+  const done=stages.filter(x=>x.state==='completed').length;
+  const active=stages.find(x=>x.state==='active');
+  document.getElementById('kpiStage').textContent=active?active.id.replace('stage',''):'—';
+  document.getElementById('kpiName').textContent=active?active.name:'未启动';
+  document.getElementById('kpiDone').textContent=done;
+  const total=Math.max(stages.length,1);
+  document.getElementById('pfill').style.width=(done/total*100)+'%';
+  document.getElementById('prog').textContent=done+'/'+total;
+  const ast=await api('/pipeline/agent-status');
+  if(ast){
+    document.getElementById('kpiAgent').textContent=ast.agent_running?'执行中':'空闲';
+    document.getElementById('kpiAgentD').textContent=ast.agent_running
+      ? 'Stage '+ast.current_stage.replace('stage','')
+      : (ast.pipeline_complete?'六阶段完成':(ast.completion_message||'等待启动'));
+  }
+  const ws=await api('/workspace/files');
+  const fc=(ws?.entries||[]).filter(f=>!f.is_dir).length;
+  document.getElementById('kpiFiles').textContent=fc;
+  const hd=await api('/workspace/runs');
+  const hc=(hd?.runs||[]).length;
+  document.getElementById('historyCount').textContent=hc;
+  document.getElementById('historyCount').className=hc?'badge ba':'badge bp';
+  const pb=await api('/pipeline/paper-bank/status');
+  const pc=pb?.status?.paper_count||0;
+  document.getElementById('paperBankCount').textContent=pc;
+  document.getElementById('paperBankCount').className=pc?'badge ba':'badge bp';
+  refreshPanel();
+}
+
+// ── 独立轮询：检查 agent 是否在等待审批（防止 SSE 时序丢失） ──
+async function checkApprovalNeeded(){
+  // 冷却期内不轮询（防止用户刚点确认就被重新显示）
+  if(Date.now()-_approvalDismissedAt<5000) return;
+  const ast=await api('/pipeline/agent-status');
+  if(!ast) return;
+  if(ast.awaiting_budget_decision){
+    _waitingStage=ast.waiting_stage||ast.current_stage||'stage5';
+    const banner=document.getElementById('approvalBanner');
+    document.getElementById('approvalTitle').textContent='💰 预算不足，是否追加预算继续？';
+    document.getElementById('approvalMsg').textContent=ast.budget_decision_reason||'当前预算不足以保证 final paper 完整生成。';
+    const btn=document.getElementById('btnApprove');
+    btn.textContent='💰 追加 120 次工具调用 + 15 分钟并继续';
+    btn.onclick=continueBudgetAndRun;
+    banner.classList.add('show');
+    return;
+  }
+  if(ast.waiting_approval){
+    const sid=ast.waiting_stage||'';
+    const STAGE_LABELS={stage1:'S1 文献搜索',stage2:'S2 理论梳理',stage3:'S3 模型设计',
+      stage4:'S4 实验与证据整合',stage5:'S5 论文写作',stage6:'S6 论文审查'};
+    const NEXT_LABELS={stage1:'S2 理论梳理',stage2:'S3 模型设计',stage3:'S4 实验与证据整合',
+      stage4:'S5 论文写作',stage5:'S6 论文审查',stage6:'完成'};
+    const label=STAGE_LABELS[sid]||sid;
+    const next=NEXT_LABELS[sid]||'下一阶段';
+    if(!document.getElementById('approvalBanner').classList.contains('show')){
+      showApproval(`✅ ${label} 已完成 → 点击确认进入 ${next}`, sid);
+    }
+    const btn=document.getElementById('btnApprove');
+    btn.textContent='✅ 确认，进入下一阶段';
+    btn.onclick=approveCurrentStage;
+  } else if(!ast.agent_running){
+    // agent 完全停止时才自动隐藏
+    if(Date.now()-_approvalDismissedAt>5000) hideApproval();
+  }
+}
+
+// Init
+pollEvents(); renderStages(); refreshState();
+setInterval(refreshState, 3000);
+setInterval(checkApprovalNeeded, 2000);
+</script>
+</body></html>

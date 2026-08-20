@@ -1,0 +1,33 @@
+.DS_Store
+Thumbs.db
+
+# Python caches and local environments
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+.venv-*/
+venv/
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Build and generated files
+build/
+dist/
+*.egg-info/
+.codegraph/
+
+# Private notes, research materials, and generated run artifacts
+docs/
+REVIEW/
+source/
+workspace/
+power_research_agent/workspace/
+d2l-zh/
+神經網絡與深度學習/
